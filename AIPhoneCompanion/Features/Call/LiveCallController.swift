@@ -11,6 +11,8 @@ final class LiveCallController: ObservableObject {
     @Published private(set) var transcriptTurns: [ConversationTurn] = []
     @Published private(set) var requestedEndReason: CallEndReason?
 
+    let audioCapabilities: RealtimeAudioCapabilities
+
     private let companion: CompanionTA
     private let appConfiguration: AppConfiguration
     private let provider: any RealtimeVoiceProvider
@@ -39,9 +41,25 @@ final class LiveCallController: ObservableObject {
         self.init(
             companion: companion,
             configuration: configuration,
-            provider: RealtimeVoiceProviderFactory.make(configuration: configuration),
-            audioService: try? AVRealtimeAudioService(),
-            ringtoneService: SynthesizedCallRingtoneService(),
+            provider: DefaultRealtimeVoiceProviderFactory().make(configuration: configuration),
+            audioService: try? DefaultRealtimeAudioServiceFactory().make(),
+            ringtoneService: DefaultCallRingtoneServiceFactory().make(),
+            behaviorConfiguration: behaviorConfiguration,
+            ringCount: RingCountPicker.random(in: behaviorConfiguration.ringCountRange)
+        )
+    }
+
+    convenience init(
+        companion: CompanionTA,
+        environment: TayaAppEnvironment
+    ) {
+        let behaviorConfiguration = CallBehaviorConfiguration.v1
+        self.init(
+            companion: companion,
+            configuration: environment.configuration,
+            provider: environment.makeVoiceProvider(),
+            audioService: try? environment.makeAudioService(),
+            ringtoneService: environment.makeRingtoneService(),
             behaviorConfiguration: behaviorConfiguration,
             ringCount: RingCountPicker.random(in: behaviorConfiguration.ringCountRange)
         )
@@ -62,6 +80,7 @@ final class LiveCallController: ObservableObject {
         session = CallSessionStateMachine(taId: companion.id)
         self.provider = provider
         self.audioService = audioService
+        audioCapabilities = audioService?.capabilities ?? []
         self.ringtoneService = ringtoneService
         behaviorEngine = CallBehaviorEngine(configuration: behaviorConfiguration)
         self.ringCount = ringCount
@@ -86,6 +105,7 @@ final class LiveCallController: ObservableObject {
         session.start()
         guard let audioService else {
             errorMessage = AppError.audio(.invalidFormat).localizedDescription
+            requestedEndReason = .audioFailure
             return
         }
 
@@ -148,6 +168,11 @@ final class LiveCallController: ObservableObject {
             await audioService.stop()
         } catch {
             errorMessage = CallErrorMessageMapper.message(for: error)
+            if let appError = error as? AppError, case .audio = appError {
+                requestedEndReason = .audioFailure
+            } else {
+                requestedEndReason = .providerFailure
+            }
             await ringtoneService.stop()
             await provider.disconnect()
             await audioService.stop()
@@ -160,6 +185,7 @@ final class LiveCallController: ObservableObject {
     }
 
     func toggleSpeaker() async {
+        guard audioCapabilities.contains(.speakerOverride) else { return }
         session.toggleSpeaker()
         do {
             try await audioService?.setSpeakerEnabled(session.isSpeakerEnabled)
@@ -295,6 +321,7 @@ final class LiveCallController: ObservableObject {
                 try await audioService?.enqueueForPlayback(frame)
             } catch {
                 errorMessage = CallErrorMessageMapper.message(for: error)
+                requestedEndReason = .audioFailure
             }
         case let .inputTranscript(text, isFinal):
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -362,10 +389,12 @@ final class LiveCallController: ObservableObject {
             if audioInterruptionActive, recoveryTask == nil { errorMessage = nil }
             audioInterruptionActive = false
             await audioService?.setMuted(session.isMuted)
-            do {
-                try await audioService?.setSpeakerEnabled(session.isSpeakerEnabled)
-            } catch {
-                errorMessage = CallErrorMessageMapper.message(for: error)
+            if audioCapabilities.contains(.speakerOverride) {
+                do {
+                    try await audioService?.setSpeakerEnabled(session.isSpeakerEnabled)
+                } catch {
+                    errorMessage = CallErrorMessageMapper.message(for: error)
+                }
             }
         case .routeChanged:
             break

@@ -13,7 +13,7 @@ export XDG_CACHE_HOME=/tmp/taya-xdg-cache
 swift test --disable-sandbox
 swift test --disable-sandbox -c release --filter GeminiLiveCredentialSourceTests
 
-find AIPhoneCompanion AIPhoneCompanionTests Verification \
+find AIPhoneCompanion AIPhoneCompanionTests TayaMacApp TayaMacUITests Verification \
   -name '*.swift' -print0 \
   | xargs -0 -n 1 swiftc -frontend -parse
 
@@ -58,8 +58,11 @@ plutil -lint \
   AIPhoneCompanion/PrivacyInfo.xcprivacy \
   Config/AIPhoneCompanion.entitlements \
   Config/AIPhoneCompanion.PersonalTeam.entitlements \
-  Config/Info.plist
+  Config/Info.plist \
+  Config/Info-macOS.plist \
+  Config/TayaMac.entitlements
 xmllint --noout AIPhoneCompanion.xcodeproj/xcshareddata/xcschemes/AIPhoneCompanion.xcscheme
+xmllint --noout AIPhoneCompanion.xcodeproj/xcshareddata/xcschemes/TayaMac.xcscheme
 zsh -n Verification/configure_local_gemini_key.sh
 jq empty \
   AIPhoneCompanion/Assets.xcassets/Contents.json \
@@ -79,7 +82,7 @@ if rg -n --glob '*.swift' 'Gemini|gemini' \
   exit 1
 fi
 
-if rg -n --hidden \
+if rg -l --hidden \
   --glob '!Documentation/**' \
   --glob '!AIPhoneCompanionTests/**' \
   --glob '!Verification/**' \
@@ -91,7 +94,7 @@ if rg -n --hidden \
   exit 1
 fi
 
-if rg -n --hidden \
+if rg -l --hidden \
   --glob '!Documentation/**' \
   --glob '!AIPhoneCompanionTests/**' \
   --glob '!Verification/**' \
@@ -118,6 +121,10 @@ rg -q 'INFOPLIST_FILE = Config/Info.plist;' \
   AIPhoneCompanion.xcodeproj/project.pbxproj
 rg -q 'CODE_SIGN_ENTITLEMENTS = Config/AIPhoneCompanion.entitlements;' \
   AIPhoneCompanion.xcodeproj/project.pbxproj
+rg -q 'CODE_SIGN_ENTITLEMENTS = Config/TayaMac.entitlements;' \
+  AIPhoneCompanion.xcodeproj/project.pbxproj
+rg -q 'PRODUCT_BUNDLE_IDENTIFIER = "\$\(MAC_APP_BUNDLE_IDENTIFIER\)"' \
+  AIPhoneCompanion.xcodeproj/project.pbxproj
 test "$(/usr/libexec/PlistBuddy -c \
   'Print :com.apple.developer.devicecheck.appattest-environment' \
   Config/AIPhoneCompanion.entitlements)" = '$(APP_ATTEST_ENVIRONMENT)'
@@ -133,6 +140,17 @@ test "$(plutil -extract GEMINI_LIVE_MODEL raw Config/Info.plist)" = '$(GEMINI_LI
 test "$(plutil -extract UIBackgroundModes.0 raw Config/Info.plist)" = 'audio'
 rg -q '^GEMINI_LIVE_MODEL = gemini-3\.1-flash-live-preview$' \
   Config/Shared.xcconfig
+test "$(plutil -extract LSRequiresIPhoneOS raw Config/Info.plist)" = true
+if plutil -extract LSRequiresIPhoneOS raw Config/Info-macOS.plist >/dev/null 2>&1; then
+  print -u2 'Mac Info.plist must not require iPhone OS.'
+  exit 1
+fi
+test "$(/usr/libexec/PlistBuddy -c \
+  'Print :com.apple.security.device.audio-input' \
+  Config/TayaMac.entitlements)" = true
+test "$(/usr/libexec/PlistBuddy -c \
+  'Print :com.apple.security.network.client' \
+  Config/TayaMac.entitlements)" = true
 
 print 'Local V1 regression: PASS'
 print 'Simulator execution, Gemini Live, real-device audio and TestFlight are separate verification gates.'

@@ -1,20 +1,27 @@
-import SwiftData
 import SwiftUI
 
 struct LiveCallView: View {
     let companion: CompanionTA
+    let environment: TayaAppEnvironment
     let onEnded: () -> Void
 
-    @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var controller: LiveCallController
     @State private var saveError: String?
     @State private var isEnding = false
 
-    init(companion: CompanionTA, onEnded: @escaping () -> Void) {
+    init(
+        companion: CompanionTA,
+        environment: TayaAppEnvironment,
+        onEnded: @escaping () -> Void
+    ) {
         self.companion = companion
+        self.environment = environment
         self.onEnded = onEnded
-        _controller = StateObject(wrappedValue: LiveCallController(companion: companion))
+        _controller = StateObject(wrappedValue: LiveCallController(
+            companion: companion,
+            environment: environment
+        ))
     }
 
     var body: some View {
@@ -80,12 +87,14 @@ struct LiveCallView: View {
                         ) {
                             Task { await controller.toggleMute() }
                         }
-                        CallActionButton(
-                            systemName: "speaker.wave.2.fill",
-                            title: "扬声器",
-                            selected: controller.session.isSpeakerEnabled
-                        ) {
-                            Task { await controller.toggleSpeaker() }
+                        if controller.audioCapabilities.contains(.speakerOverride) {
+                            CallActionButton(
+                                systemName: "speaker.wave.2.fill",
+                                title: "扬声器",
+                                selected: controller.session.isSpeakerEnabled
+                            ) {
+                                Task { await controller.toggleSpeaker() }
+                            }
                         }
                     }
                     .disabled(controller.session.phase != .connected)
@@ -137,11 +146,10 @@ struct LiveCallView: View {
     @MainActor
     private func startCall() async {
         do {
-            let history = try SwiftDataRelationshipEventRepository(context: modelContext)
-                .fetchHistory(for: companion.id)
+            let history = try environment.relationshipEventRepository.fetchHistory(for: companion.id)
             let memoryContext = try MemoryRetrievalService(
-                memoryRepository: SwiftDataMemoryRepository(context: modelContext),
-                futureEventRepository: SwiftDataFutureEventRepository(context: modelContext)
+                memoryRepository: environment.memoryRepository,
+                futureEventRepository: environment.futureEventRepository
             ).context(for: companion.id)
             await controller.start(
                 relationshipHistory: history,
@@ -165,9 +173,9 @@ struct LiveCallView: View {
         do {
             let transcript = controller.transcript(for: record)
             record.transcriptRef = try await FileTranscriptStore.shared.save(transcript)
-            try SwiftDataCallRecordRepository(context: modelContext).save(record)
+            try environment.callRecordRepository.save(record)
             _ = try RelationshipEvolutionService(
-                repository: SwiftDataRelationshipEventRepository(context: modelContext)
+                repository: environment.relationshipEventRepository
             ).process(
                 companion: companion,
                 callId: record.id,
@@ -175,12 +183,12 @@ struct LiveCallView: View {
                 companionUtterances: controller.outputTranscript,
                 at: record.endedAt ?? .now
             )
-            let callRelationshipEvents = try SwiftDataRelationshipEventRepository(context: modelContext)
+            let callRelationshipEvents = try environment.relationshipEventRepository
                 .fetchHistory(for: companion.id)
                 .filter { $0.sourceCallId == record.id }
             _ = try MemoryProcessor(
-                memoryRepository: SwiftDataMemoryRepository(context: modelContext),
-                futureEventRepository: SwiftDataFutureEventRepository(context: modelContext)
+                memoryRepository: environment.memoryRepository,
+                futureEventRepository: environment.futureEventRepository
             ).process(
                 transcript: transcript,
                 relationshipEvents: callRelationshipEvents,

@@ -1,4 +1,4 @@
-#if os(iOS)
+#if !SWIFT_PACKAGE
 @preconcurrency import AVFoundation
 import Foundation
 import Testing
@@ -135,6 +135,47 @@ struct LiveCallControllerTests {
         )
     }
 
+    @Test("The app environment owns the platform audio factory and capabilities")
+    func environmentOwnsPlatformFactories() async throws {
+        let modelContainer = try PersistenceController.makeContainer(inMemory: true)
+        let environment = TayaAppEnvironment(
+            modelContainer: modelContainer,
+            configuration: AppConfiguration(realtimeVoiceAPIKey: nil)
+        )
+
+        #expect(environment.audioCapabilities == .currentPlatform)
+        let audioService = try environment.makeAudioService()
+        #expect(audioService.capabilities == environment.audioCapabilities)
+        await environment.makeRingtoneService().stop()
+        #if os(macOS)
+        #expect(environment.audioCapabilities.contains(.microphone))
+        #expect(!environment.audioCapabilities.contains(.speakerOverride))
+        #endif
+    }
+
+    @Test("A missing platform audio service ends fail-closed with a durable failure record")
+    func missingAudioServiceFailsClosed() async throws {
+        let provider = ControllerMockProvider()
+        let ringtone = ControllerMockRingtoneService()
+        let testCompanion = companion()
+        let controller = LiveCallController(
+            companion: testCompanion,
+            configuration: AppConfiguration(realtimeVoiceAPIKey: "test-only-key"),
+            provider: provider,
+            audioService: nil,
+            ringtoneService: ringtone,
+            ringCount: 1
+        )
+
+        await controller.start(relationshipHistory: [], memoryContext: emptyMemoryContext())
+
+        #expect(controller.requestedEndReason == .audioFailure)
+        let record = try #require(await controller.end(reason: .audioFailure))
+        #expect(record.endReason == .audioFailure)
+        #expect(record.taId == testCompanion.id)
+        #expect(provider.connectTokens.isEmpty)
+    }
+
     @Test("A local Search override keeps Function Calling while omitting built-in Search")
     func searchCanBeDisabledForExternalQuotaIsolation() async {
         let provider = ControllerMockProvider()
@@ -259,6 +300,7 @@ struct LiveCallControllerTests {
         await controller.cancelWithoutSaving()
     }
 
+    #if os(iOS)
     @Test("An interruption that iOS forbids resuming emits a terminal audio failure")
     func nonResumableSystemInterruption() async throws {
         let service = try AVRealtimeAudioService()
@@ -275,5 +317,6 @@ struct LiveCallControllerTests {
         #expect(await nextEvent.value == .failed(message: "系统音频中断后无法恢复。"))
         await service.stop()
     }
+    #endif
 }
 #endif

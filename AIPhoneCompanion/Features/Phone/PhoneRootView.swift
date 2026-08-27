@@ -2,12 +2,13 @@ import SwiftUI
 
 struct PhoneRootView: View {
     let companion: CompanionTA
+    let environment: TayaAppEnvironment
     @State private var selectedTab: PhoneTab = .recent
     @State private var callPresented = false
 
     var body: some View {
         ZStack {
-            RecentCallsView(companion: companion, onCall: startCall)
+            RecentCallsView(companion: companion, environment: environment, onCall: startCall)
                 .opacity(selectedTab == .recent ? 1 : 0)
                 .allowsHitTesting(selectedTab == .recent)
                 .accessibilityHidden(selectedTab != .recent)
@@ -27,8 +28,8 @@ struct PhoneRootView: View {
                 .padding(.bottom, 6)
         }
         .tint(TayaTheme.accentStrong)
-        .fullScreenCover(isPresented: $callPresented) {
-            LiveCallView(companion: companion) {
+        .tayaCallPresentation(isPresented: $callPresented) {
+            LiveCallView(companion: companion, environment: environment) {
                 callPresented = false
             }
         }

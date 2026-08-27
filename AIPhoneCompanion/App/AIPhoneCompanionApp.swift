@@ -1,13 +1,21 @@
 import SwiftData
 import SwiftUI
 
+#if os(iOS)
 @main
 struct AIPhoneCompanionApp: App {
-    private let startup: Result<ModelContainer, Error>
+    private let startup: Result<TayaStartupContext, Error>
 
     init() {
         do {
-            startup = .success(try PersistenceController.makeContainer())
+            let modelContainer = try PersistenceController.makeContainer()
+            startup = .success(TayaStartupContext(
+                modelContainer: modelContainer,
+                environment: TayaAppEnvironment(
+                    modelContainer: modelContainer,
+                    configuration: .fromEnvironment()
+                )
+            ))
         } catch {
             AppLogger(category: "Startup").error("本地数据初始化失败")
             startup = .failure(error)
@@ -17,16 +25,23 @@ struct AIPhoneCompanionApp: App {
     var body: some Scene {
         WindowGroup {
             switch startup {
-            case let .success(modelContainer):
-                RootView().modelContainer(modelContainer)
+            case let .success(context):
+                RootView(environment: context.environment)
+                    .modelContainer(context.modelContainer)
             case .failure:
                 StartupFailureView()
             }
         }
     }
 }
+#endif
 
-private struct StartupFailureView: View {
+struct TayaStartupContext {
+    let modelContainer: ModelContainer
+    let environment: TayaAppEnvironment
+}
+
+struct StartupFailureView: View {
     private let report = DiagnosticsReportBuilder().build(DiagnosticsSnapshot(
         appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
         buildNumber: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",

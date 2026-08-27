@@ -2,6 +2,7 @@
 import Foundation
 
 actor AVRealtimeAudioService: RealtimeAudioService {
+    nonisolated let capabilities = RealtimeAudioCapabilities.currentPlatform
     nonisolated let microphoneFrames: AsyncStream<AudioFrame>
     nonisolated let events: AsyncStream<RealtimeAudioEvent>
     private let frameContinuation: AsyncStream<AudioFrame>.Continuation
@@ -56,9 +57,28 @@ actor AVRealtimeAudioService: RealtimeAudioService {
     }
 
     func requestMicrophonePermission() async throws {
+        #if os(iOS)
         guard await AVAudioApplication.requestRecordPermission() else {
             throw AppError.audio(.microphonePermissionDenied)
         }
+        #elseif os(macOS)
+        let granted: Bool
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            granted = true
+        case .notDetermined:
+            granted = await AVCaptureDevice.requestAccess(for: .audio)
+        case .denied, .restricted:
+            granted = false
+        @unknown default:
+            granted = false
+        }
+        guard granted else {
+            throw AppError.audio(.microphonePermissionDenied)
+        }
+        #else
+        throw AppError.audio(.microphonePermissionDenied)
+        #endif
     }
 
     func start() async throws {
@@ -68,6 +88,7 @@ actor AVRealtimeAudioService: RealtimeAudioService {
         try Task.checkCancellation()
         guard generation == lifecycleGeneration else { throw CancellationError() }
 
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(
             .playAndRecord,
@@ -76,6 +97,7 @@ actor AVRealtimeAudioService: RealtimeAudioService {
         )
         try session.setPreferredIOBufferDuration(0.01)
         try session.setActive(true)
+        #endif
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
@@ -123,7 +145,7 @@ actor AVRealtimeAudioService: RealtimeAudioService {
         self.playbackConverter = playbackConverter
         self.inputConverter = inputConverter
         isRunning = true
-        registerAudioObservers(session: session, engine: engine)
+        registerAudioObservers(engine: engine)
     }
 
     func enqueueForPlayback(_ frame: AudioFrame) async throws {
@@ -145,9 +167,15 @@ actor AVRealtimeAudioService: RealtimeAudioService {
     }
 
     func setSpeakerEnabled(_ enabled: Bool) async throws {
+        #if os(iOS)
         try AVAudioSession.sharedInstance().overrideOutputAudioPort(
             enabled ? .speaker : .none
         )
+        #else
+        // macOS output routing is owned by System Settings. The Mac UI hides
+        // this iPhone-specific control through `RealtimeAudioCapabilities`.
+        _ = enabled
+        #endif
     }
 
     func stop() async {
@@ -191,9 +219,11 @@ actor AVRealtimeAudioService: RealtimeAudioService {
         }
     }
 
-    private func registerAudioObservers(session: AVAudioSession, engine: AVAudioEngine) {
+    private func registerAudioObservers(engine: AVAudioEngine) {
         guard notificationObservers.isEmpty else { return }
         let center = NotificationCenter.default
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
         notificationObservers.append(center.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: session,
@@ -217,12 +247,16 @@ actor AVRealtimeAudioService: RealtimeAudioService {
         ) { [weak self] _ in
             Task { await self?.recoverEngine() }
         })
+        #endif
         notificationObservers.append(center.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: engine,
             queue: nil
         ) { [weak self] _ in
-            Task { await self?.recoverIfEngineStopped() }
+            // Default input/output switches can leave the engine running while
+            // its negotiated formats have changed. Rebuilding also refreshes
+            // both PCM converters, so old device formats cannot leak forward.
+            Task { await self?.recoverEngine() }
         })
     }
 
@@ -232,6 +266,7 @@ actor AVRealtimeAudioService: RealtimeAudioService {
         notificationObservers.removeAll()
     }
 
+    #if os(iOS)
     /// Internal so the iOS test target can exercise notification decisions without
     /// synthesizing a system-owned AVAudioSession notification.
     func handleInterruption(type: UInt?, options: UInt?) async {
@@ -266,6 +301,7 @@ actor AVRealtimeAudioService: RealtimeAudioService {
             break
         }
     }
+    #endif
 
     private func handleRouteChange() async {
         eventContinuation.yield(.routeChanged)
@@ -312,9 +348,11 @@ actor AVRealtimeAudioService: RealtimeAudioService {
         playbackConverter = nil
         engine = nil
         guard deactivateSession else { return }
+        #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(
             false,
             options: .notifyOthersOnDeactivation
         )
+        #endif
     }
 }

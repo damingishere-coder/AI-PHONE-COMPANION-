@@ -1,8 +1,7 @@
-import SwiftData
 import SwiftUI
 
 struct TAOnboardingView: View {
-    @Environment(\.modelContext) private var modelContext
+    let environment: TayaAppEnvironment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var hasStarted = false
@@ -51,7 +50,7 @@ struct TAOnboardingView: View {
                 .foregroundStyle(TayaTheme.ink)
                 .lineSpacing(5)
                 .padding(.top, 14)
-            Text("用四个简单问题，创建只属于你的固定 TA。你们的记忆和关系会留在这台 iPhone 上。")
+            Text("用四个简单问题，创建只属于你的固定 TA。你们的记忆和关系会留在这台设备上。")
                 .font(.body)
                 .foregroundStyle(TayaTheme.secondaryInk)
                 .lineSpacing(4)
@@ -177,8 +176,7 @@ struct TAOnboardingView: View {
 
                 TextField("输入 TA 的名字", text: $name)
                     .font(.title3.weight(.medium))
-                    .textInputAutocapitalization(.words)
-                    .submitLabel(.continue)
+                    .tayaNameInputBehavior()
                     .focused($focusedField, equals: .name)
                     .onSubmit(advance)
                     .padding(.horizontal, 18)
@@ -389,8 +387,7 @@ struct TAOnboardingView: View {
         guard let voice else { return }
 
         do {
-            let repository = SwiftDataTARepository(context: modelContext)
-            let service = TAOnboardingService(repository: repository)
+            let service = TAOnboardingService(repository: environment.taRepository)
             try service.createTA(from: CreateTARequest(
                 identityDescription: identityDescription,
                 name: name,

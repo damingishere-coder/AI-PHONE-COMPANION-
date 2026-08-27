@@ -35,7 +35,6 @@ let package = Package(
                 "Features/Phone",
                 "Features/Call/LiveCallController.swift",
                 "Features/Call/LiveCallView.swift",
-                "Infrastructure/Audio",
                 "Presentation",
                 "PrivacyInfo.xcprivacy"
             ],

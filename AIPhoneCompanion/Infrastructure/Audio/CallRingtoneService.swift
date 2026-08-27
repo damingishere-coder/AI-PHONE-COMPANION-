@@ -1,9 +1,21 @@
 @preconcurrency import AVFoundation
 import Foundation
 
-protocol CallRingtoneService: Sendable {
+public protocol CallRingtoneService: Sendable {
     func play(ringCount: Int) async throws
     func stop() async
+}
+
+public protocol CallRingtoneServiceFactory: Sendable {
+    func make() -> any CallRingtoneService
+}
+
+public struct DefaultCallRingtoneServiceFactory: CallRingtoneServiceFactory {
+    public init() {}
+
+    public func make() -> any CallRingtoneService {
+        SynthesizedCallRingtoneService()
+    }
 }
 
 /// Generates a local two-tone telephone ring, avoiding bundled copyrighted audio
@@ -17,9 +29,11 @@ actor SynthesizedCallRingtoneService: CallRingtoneService {
         let count = min(max(ringCount, 1), 3)
         stopped = false
 
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playback, mode: .default, options: [.duckOthers])
         try session.setActive(true)
+        #endif
 
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
@@ -61,10 +75,12 @@ actor SynthesizedCallRingtoneService: CallRingtoneService {
         engine?.stop()
         player = nil
         engine = nil
+        #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(
             false,
             options: .notifyOthersOnDeactivation
         )
+        #endif
     }
 
     private static func makeRingBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer {

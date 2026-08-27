@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Taya</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>GEMINI_API_KEY</key>
+	<string>$(GEMINI_API_KEY)</string>
+	<key>GEMINI_EPHEMERAL_TOKEN</key>
+	<string>$(GEMINI_EPHEMERAL_TOKEN)</string>
+	<key>GEMINI_LIVE_MODEL</key>
+	<string>$(GEMINI_LIVE_MODEL)</string>
+	<key>REALTIME_VOICE_TOKEN_BROKER_URL</key>
+	<string>$(REALTIME_VOICE_TOKEN_BROKER_URL)</string>
+	<key>REALTIME_VOICE_SEARCH_ENABLED</key>
+	<string>$(REALTIME_VOICE_SEARCH_ENABLED)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.social-networking</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于和你的 TA 进行实时语音通话。</string>
+</dict>
+</plist>

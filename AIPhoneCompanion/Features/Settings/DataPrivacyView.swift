@@ -3,9 +3,9 @@ import SwiftUI
 
 struct DataPrivacyView: View {
     let companion: CompanionTA
+    let environment: TayaAppEnvironment
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
     @Query(sort: \Memory.updatedAt, order: .reverse) private var allMemories: [Memory]
     @Query(sort: \CallRecord.startedAt, order: .reverse) private var allCalls: [CallRecord]
     @State private var showDeleteAllConfirmation = false
@@ -28,6 +28,9 @@ struct DataPrivacyView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         brandSummary
                         privacyCard
+                        #if os(macOS)
+                        macRuntimeCard(environment)
+                        #endif
                         memoryCard
                         feedbackCard
                         destructiveCard
@@ -44,7 +47,7 @@ struct DataPrivacyView: View {
                 }
             }
             .navigationTitle("设置与隐私")
-            .navigationBarTitleDisplayMode(.inline)
+            .tayaInlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
@@ -121,6 +124,56 @@ struct DataPrivacyView: View {
                 .font(.caption)
                 .foregroundStyle(TayaTheme.secondaryInk)
         }
+    }
+
+    private func macRuntimeCard(_ environment: TayaAppEnvironment) -> some View {
+        settingsSection(title: "本机验证", systemName: "waveform.badge.mic") {
+            diagnosticRow(title: "构建", value: Self.buildChannel)
+            Divider().overlay(TayaTheme.divider)
+            diagnosticRow(title: "模型", value: environment.configuration.realtimeVoiceModel)
+            Divider().overlay(TayaTheme.divider)
+            diagnosticRow(
+                title: "Search",
+                value: environment.configuration.realtimeVoiceSearchEnabled ? "已开启" : "已关闭"
+            )
+            Divider().overlay(TayaTheme.divider)
+            diagnosticRow(
+                title: "开发凭据",
+                value: Self.hasRealtimeCredential(environment.configuration) ? "已配置" : "未配置"
+            )
+            Divider().overlay(TayaTheme.divider)
+            diagnosticRow(title: "音频路由", value: "系统默认输入与输出")
+            Text("这里仅显示安全配置状态，不显示密钥。自动化通过不代表真实麦克风、扬声器、网络或自然听感已经通过。")
+                .font(.caption)
+                .foregroundStyle(TayaTheme.secondaryInk)
+        }
+    }
+
+    private func diagnosticRow(title: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(title)
+                .foregroundStyle(TayaTheme.secondaryInk)
+            Spacer(minLength: 12)
+            Text(value)
+                .font(.body.monospaced())
+                .foregroundStyle(TayaTheme.ink)
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
+        }
+    }
+
+    private static var buildChannel: String {
+        #if DEBUG
+        "本机 Debug"
+        #else
+        "Release（语音关闭）"
+        #endif
+    }
+
+    private static func hasRealtimeCredential(_ configuration: AppConfiguration) -> Bool {
+        configuration.realtimeVoiceTokenBrokerURL != nil
+            || configuration.realtimeVoiceEphemeralToken != nil
+            || configuration.realtimeVoiceAPIKey != nil
     }
 
     private var feedbackCard: some View {
@@ -205,7 +258,7 @@ struct DataPrivacyView: View {
 
     private func delete(_ memory: Memory) {
         do {
-            try LocalDataManager(context: modelContext).delete(memory: memory)
+            try environment.localDataManager.delete(memory: memory)
             errorMessage = nil
         } catch {
             errorMessage = "记忆删除失败，请重试。"
@@ -217,7 +270,7 @@ struct DataPrivacyView: View {
         guard !isDeletingAll else { return }
         isDeletingAll = true
         do {
-            try await LocalDataManager(context: modelContext).deleteAll()
+            try await environment.localDataManager.deleteAll()
             dismiss()
         } catch {
             errorMessage = "本地数据未能完全清除，请重试。"

@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 enum TayaTheme {
     static let canvas = adaptive(light: 0xF7F6F2, dark: 0x111412)
@@ -17,12 +22,22 @@ enum TayaTheme {
     static let pagePadding: CGFloat = 20
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        #if os(iOS)
         Color(uiColor: UIColor { traits in
             UIColor(rgb: traits.userInterfaceStyle == .dark ? dark : light)
         })
+        #elseif os(macOS)
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+            return NSColor(rgb: match == .darkAqua ? dark : light)
+        })
+        #else
+        Color(rgb: light)
+        #endif
     }
 }
 
+#if os(iOS)
 private extension UIColor {
     convenience init(rgb: UInt32) {
         self.init(
@@ -33,6 +48,18 @@ private extension UIColor {
         )
     }
 }
+#elseif os(macOS)
+private extension NSColor {
+    convenience init(rgb: UInt32) {
+        self.init(
+            calibratedRed: CGFloat((rgb >> 16) & 0xFF) / 255,
+            green: CGFloat((rgb >> 8) & 0xFF) / 255,
+            blue: CGFloat(rgb & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+}
+#endif
 
 struct TayaScreenBackground: View {
     var body: some View {
@@ -178,6 +205,55 @@ struct TayaCardModifier: ViewModifier {
 extension View {
     func tayaCard(padding: CGFloat = 18) -> some View {
         modifier(TayaCardModifier(padding: padding))
+    }
+
+    @ViewBuilder
+    func tayaNavigationBarHidden() -> some View {
+        #if os(iOS)
+        toolbar(.hidden, for: .navigationBar)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func tayaNavigationBarVisible() -> some View {
+        #if os(iOS)
+        toolbar(.visible, for: .navigationBar)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func tayaInlineNavigationTitle() -> some View {
+        #if os(iOS)
+        navigationBarTitleDisplayMode(.inline)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func tayaCallPresentation<Content: View>(
+        isPresented: Binding<Bool>,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        #if os(iOS)
+        fullScreenCover(isPresented: isPresented, content: content)
+        #else
+        sheet(isPresented: isPresented, content: content)
+        #endif
+    }
+
+    @ViewBuilder
+    func tayaNameInputBehavior() -> some View {
+        #if os(iOS)
+        textInputAutocapitalization(.words)
+            .submitLabel(.continue)
+        #else
+        self
+        #endif
     }
 }
 

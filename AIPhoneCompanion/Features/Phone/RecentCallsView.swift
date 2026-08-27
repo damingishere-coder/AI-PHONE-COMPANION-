@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RecentCallsView: View {
     let companion: CompanionTA
+    let environment: TayaAppEnvironment
     let onCall: () -> Void
     @Query(sort: \CallRecord.startedAt, order: .reverse) private var allRecords: [CallRecord]
     @State private var dataPrivacyPresented = false
@@ -41,9 +42,9 @@ struct RecentCallsView: View {
                     .padding(.bottom, 28)
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .tayaNavigationBarHidden()
             .sheet(isPresented: $dataPrivacyPresented) {
-                DataPrivacyView(companion: companion)
+                DataPrivacyView(companion: companion, environment: environment)
             }
         }
     }

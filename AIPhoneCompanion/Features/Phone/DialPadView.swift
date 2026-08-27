@@ -45,7 +45,7 @@ struct DialPadView: View {
                     }
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .tayaNavigationBarHidden()
         }
     }
 

@@ -94,7 +94,7 @@ if [[ -n "$sensitive_file" ]]; then
   exit 1
 fi
 
-if grep -R -a -E '(AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_-]{20,})' "$archive_app"; then
+if grep -R -a -l -E '(AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_-]{20,})' "$archive_app"; then
   print -u2 'Possible Google API key found in Archive.'
   exit 1
 fi

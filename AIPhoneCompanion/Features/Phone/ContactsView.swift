@@ -22,7 +22,7 @@ struct ContactsView: View {
                     .padding(.bottom, 28)
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .tayaNavigationBarHidden()
             .navigationDestination(for: ContactDestination.self) { _ in
                 ContactDetailView(companion: companion, onCall: onCall)
             }
@@ -138,8 +138,8 @@ private struct ContactDetailView: View {
             }
         }
         .navigationTitle("联系人详情")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        .tayaInlineNavigationTitle()
+        .tayaNavigationBarVisible()
     }
 
     private func detailRow(title: String, value: String) -> some View {
