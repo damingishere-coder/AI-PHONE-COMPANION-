@@ -1,0 +1,12 @@
+// Non-secret defaults shared by Debug and Release.
+APP_BUNDLE_IDENTIFIER = com.aiphonecompanion.app
+APPLE_DEVELOPMENT_TEAM =
+DEBUG_CODE_SIGN_ENTITLEMENTS = Config/AIPhoneCompanion.entitlements
+GEMINI_LIVE_MODEL = gemini-3.1-flash-live-preview
+GEMINI_API_KEY =
+GEMINI_EPHEMERAL_TOKEN =
+REALTIME_VOICE_TOKEN_BROKER_URL =
+REALTIME_VOICE_SEARCH_ENABLED = YES
+
+// Create Config/Secrets.xcconfig locally. The file is ignored by Git.
+#include? "Secrets.xcconfig"

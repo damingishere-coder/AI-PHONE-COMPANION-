@@ -1,0 +1,36 @@
+# macOS
+.DS_Store
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Xcode local state and generated artifacts
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+*.moved-aside
+*.xcresult
+*.xcarchive
+*.ipa
+*.dSYM
+*.dSYM.zip
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+Secrets.xcconfig
+GoogleService-Info.plist
+*.key
+*.p8
+*.p12
+*.mobileprovision
+
+# Runtime and diagnostic output
+*.log
+*.crash
+*.profdata
+*.profraw

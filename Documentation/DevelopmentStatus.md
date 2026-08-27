@@ -1,0 +1,399 @@
+# V1 开发状态
+
+需求基线：`AI电话伴侣_V1最终开发计划_Codex版.md`（V1 唯一需求基线）
+
+## Xcode 完整复验（2026-08-21）
+
+- 环境：Xcode 26.6（17F113）、iOS 26.5 Simulator、iPhone 17 Pro。
+- `xcodebuild clean test` 使用生产 SwiftData 路径完成，87/87 通过；Swift 6 complete strict concurrency 通过。
+- `Verification/run_xcode_regression.sh` 已完整通过：Simulator 测试、Release Swift 警告即错误、Xcode 静态分析、iPhoneOS Archive 与包内安全检查。
+- 模拟器完成首次创建“志明 / 朋友 / 男声 A”、联系人与隐私页面检查、杀进程重启持久化、无凭据拨号安全失败和最近通话落库。
+- 无签名 Release Archive 已生成并检查：arm64、iOS 17+、AppIcon、`PrivacyInfo.xcprivacy`、后台音频、麦克风说明、指定模型均存在；Key/Token 为空且包内无密钥文件。
+- `Verification/run_gemini_live_verification.sh` 已用仅存在于进程环境的开发凭据真实通过：指定模型握手、完整 24 kHz PCM + 输出转写、Session Resumption、16 kHz 合成用户语音打断；观测到的服务端打断约 758～974 ms。凭据未写入工程或日志。
+- 同一凭据随后被服务端以 WebSocket 1011 明确拒绝为当前 quota 已耗尽；Search / Function Calling 尚未真实验收，不能标记通过。
+- 仍待真实证明：iPhone 双向音频/网络/长通话、Search/Function、签名归档、Organizer Validate、TestFlight 与真实 Day 1 / Day 2。
+
+## P0：工程骨架与核心抽象
+
+- 状态：实现完成；iOS 编译、启动与生产 SwiftData 验收通过
+- 完成内容：
+  - 建立 SwiftUI iOS App 工程与 Swift Package 命令行验证入口
+  - 建立 `RealtimeVoiceProvider` 及仅位于 Provider 层的 `GeminiLiveProvider` 占位实现
+  - 建立 TA、CallRecord、Memory、FutureEvent、RelationshipEvent 模型
+  - 建立 Repository 协议、SwiftData 实现、AppServices 组合根
+  - 建立 SwiftData Schema、环境配置、统一日志与错误模型
+  - 敏感配置仅从环境读取，并忽略本地密钥文件
+- 修改文件：
+  - `AIPhoneCompanion.xcodeproj/**`
+  - `Package.swift`、`.gitignore`、`.env.example`
+  - `AIPhoneCompanion/App/**`
+  - `AIPhoneCompanion/Configuration/**`
+  - `AIPhoneCompanion/Domain/**`
+  - `AIPhoneCompanion/Infrastructure/**`
+  - `AIPhoneCompanion/Services/**`
+  - `AIPhoneCompanion/Validation/**`
+  - `AIPhoneCompanionTests/**`
+- 核心实现说明：业务层仅依赖 `RealtimeVoiceProvider`；具体 Provider 由 Provider 层工厂创建。生产 iOS 构建使用 SwiftData；Swift Package 快速回归使用同契约内存存储，Xcode 测试和模拟器已覆盖真实 SwiftData 路径。
+- 测试结果：
+  - `plutil -lint AIPhoneCompanion.xcodeproj/project.pbxproj`：通过
+  - Xcode Scheme XML：通过 `xmllint`
+  - `swift test`：6/6 通过
+  - 假 TA、全部核心实体、Repository、环境配置、Provider 边界均已覆盖
+- 已知问题：没有连接 iPhone，真机文件保护、音频与系统生命周期行为仍待验证。
+- 下一轮条件：App 侧工程条件已满足；真实语音仍需 Gemini 凭据和 iPhone。
+
+## P1：TA 首次创建
+
+- 状态：实现完成；领域与 Simulator 交互/持久化验收通过
+- 完成内容：
+  - 四步首次创建：身份、名字、当前关系、声音
+  - 仅提供男声 A / 女声 A 两个精选声音
+  - 中英文名字字母头像生成（`志明 → Z`、`Ben → B`）
+  - 预设色板随机且创建后持久化
+  - 11 位 App 内固定虚拟号码生成
+  - 创建后自动进入唯一 TA 占位主界面
+  - Service 层强制 V1 只能创建一个活跃 TA
+- 修改文件：
+  - `AIPhoneCompanion/Features/Onboarding/**`
+  - `AIPhoneCompanion/Presentation/Components/AvatarView.swift`
+  - `AIPhoneCompanion/App/RootView.swift`
+  - `AIPhoneCompanionTests/TAOnboardingServiceTests.swift`
+  - `Package.swift`
+- 核心实现说明：创建校验、唯一 TA 约束和资产生成位于业务 Service；UI 仅收集四个冻结字段并调用 Service。关系只作为初始值写入，未提供创建后的直接修改入口。
+- 测试结果：`swift test` 10/10 通过；覆盖中英文首字母、四字段落库、号码/颜色/声音、必填校验和第二个 TA 拒绝。
+- 已知问题：已在 Simulator 杀进程重启并确认唯一 TA 仍存在；真机文件保护行为仍待验证。
+- 下一轮条件：P2 领域状态机和 Phone-native UI 具备开发条件。
+
+## P2：Phone-native UI
+
+- 状态：实现完成；领域、iOS 编译与 Simulator 视觉/交互冒烟通过
+- 完成内容：
+  - 最近通话、单 TA 联系人、联系人详情、拨号盘、全屏通话页
+  - 联系人/最近通话点击拨号
+  - 拨号盘号码前缀联想与完整号码拨号
+  - 拨号盘根据可用高度切换紧凑尺寸，保证 iPhone SE 上号码联想、拨号和删除按钮不被 Tab Bar 遮挡
+  - 离线假通话状态机、接通计时、静音/扬声器状态、挂断
+  - 挂断后 CallRecord 落库并回显最近通话
+  - 核心电话页面不展示 Transcript、模型或 AI 技术信息
+- 修改文件：
+  - `AIPhoneCompanion/Features/Phone/**`
+  - `AIPhoneCompanion/Features/Call/LiveCallView.swift`
+  - `AIPhoneCompanion/Presentation/Components/**`
+  - `AIPhoneCompanion/Services/CallSessionStateMachine.swift`
+  - `AIPhoneCompanion/Services/PhoneNumberFormatting.swift`
+  - `AIPhoneCompanion/App/RootView.swift`
+  - `AIPhoneCompanionTests/CallSessionStateMachineTests.swift`
+  - `AIPhoneCompanionTests/PhoneNumberFormattingTests.swift`
+- 核心实现说明：UI 通过与 Provider 无关的 CallSession 状态机形成离线闭环；P2 没有提前加入响铃随机化、沉默或 Gemini。
+- 测试结果：`swift test` 15/15 通过；全量 Swift 文件 `swiftc -frontend -parse` 通过；覆盖拨号前缀、号码格式、通话状态、计时、控制按钮和幂等挂断。iPhone 17 Pro 与 iPhone SE（第三代）Simulator 均完成 Phone-native 可视冒烟；SE 上首次发现的拨号按钮遮挡已修复并复测完整 11 位号码联想/启用态。
+- 已知问题：两个尺寸的 Simulator 已验证主要电话页面；Apple 当前下载源不再提供 iOS 17.5/17.7 Runtime，iOS 17 运行验证及听筒、扬声器、蓝牙路由必须留到真机。
+- 下一轮条件：补足 Gemini quota 并连接 iPhone，完成真机双向通话。
+
+## P3：Gemini Live 最小实时通话
+
+- 状态：实现完成；真实服务握手/音频输出/转写/恢复/输入 VAD 已通过；真机双向 5 分钟验收仍受外部条件阻塞
+- 完成内容：
+  - `GeminiLiveProvider` 通过 Gemini Live 官方 WebSocket API 接入冻结模型 `gemini-3.1-flash-live-preview`
+  - SetupComplete 后才允许发送实时输入
+  - 16-bit PCM / 16 kHz / 单声道麦克风采集与 40 ms 小块发送
+  - 16-bit PCM / 24 kHz / 单声道流式音频播放
+  - `AVAudioSession.playAndRecord` + `voiceChat`、Voice Processing、听筒/扬声器/蓝牙路由
+  - 服务端自动 VAD 与 `START_OF_ACTIVITY_INTERRUPTS`
+  - 输入/输出 Transcript 作为后台基础设施，不进入电话主 UI
+  - Provider 事件映射：ready、audio、transcript、interrupted、resume token、disconnect、failure
+  - 接通后由 TA 主动生成极短“喂？”开场
+  - API Key 仅从环境变量或构建时安全配置读取，不硬编码、不提交
+- 修改文件：
+  - `AIPhoneCompanion/Infrastructure/Voice/**`
+  - `AIPhoneCompanion/Infrastructure/Audio/**`
+  - `AIPhoneCompanion/Features/Call/LiveCallController.swift`
+  - `AIPhoneCompanion/Features/Call/LiveCallView.swift`
+  - `AIPhoneCompanion/Features/Phone/PhoneRootView.swift`
+  - `AIPhoneCompanion/Configuration/AppConfiguration.swift`
+  - `AIPhoneCompanion/Infrastructure/Logging/AppError.swift`
+  - `AIPhoneCompanionTests/GeminiLiveWireProtocolTests.swift`
+  - `Verification/GeminiLiveSmokeTest/main.swift`
+  - `Verification/run_gemini_live_verification.sh`
+  - `AIPhoneCompanion.xcodeproj/project.pbxproj`
+- 核心实现说明：使用 Apple `URLSessionWebSocketTask` 直连官方 Gemini Live WebSocket；所有 Wire 类型、URL、模型校验和语音映射都封闭在 Provider 层。Call Controller、UI、音频层只依赖 `RealtimeVoiceProvider` / `RealtimeAudioService`。
+- 测试结果：
+  - `swift test`：21/21 通过
+  - Setup 模型/模态/Transcript/打断配置：通过
+  - 16 kHz PCM 编码、24 kHz PCM 响应解码：通过
+  - SetupComplete 握手、Provider Transport 隔离：通过
+  - 全量 Swift 语法解析：通过
+  - Xcode 工程格式：通过
+  - `Verification/run_gemini_live_verification.sh`：真实首轮 24 kHz PCM/转写、断开后 Session Resumption 第二轮 PCM/转写、16 kHz 实时用户打断通过；累计音频不是用 2 字节首帧冒充成功
+  - Provider 对官方声明的转写/`turnComplete` 乱序增加 500 ms 收敛窗；新增迟到输出转写先于轮次边界的回归测试
+- 已知问题：开发凭据已真实可用，但连续验证后服务端返回 quota exhausted；当前没有连接 iPhone。“响铃 → 喂？ → 真机麦克风双向实时聊天至少 5 分钟”尚未验证，P3 仍不能标记最终通过。
+- 下一轮条件：为 Gemini 项目启用可用额度，并连接一台已信任 iPhone；长期 Key 仍不得进入 App 包。
+
+## P4：Call Behavior
+
+- 状态：代码实现完成；确定性行为、完整 iOS 编译和真实服务 VAD 打断通过；端到端真机音频/网络仍待 iPhone
+- 完成内容：
+  - App 层随机选择 1～3 声，并用本地合成双音电话铃声播放；响铃与 Live Session 建立并行
+  - Session Ready 且响铃结束后才启动音频并触发自然、极短的接听首句
+  - Provider `interrupted` 事件立即停止并重置 `AVAudioPlayerNode`，清空未播放 Buffer
+  - 双方安静约 10 秒时只发送 contextual nudge 指令，不固定 TA 输出文案；同一用户轮次不重复催促
+  - 双方连续沉默约 3 分钟时先请求 TA 说自然结束语，保留 3 秒播放窗口后自动挂断
+  - 用户在结束语期间重新讲话会取消自动挂断
+  - 可恢复断线进入严格 10 秒恢复窗口，优先使用最新 Session Resumption token，成功后恢复麦克风发送
+  - 10 秒恢复失败或不可恢复异常会显示明确原因、自动结束，并仍写入 CallRecord
+  - CallRecord 持久化重连次数与精确结束原因；保存失败可重试，不会因幂等挂断丢失内存中的最终记录
+- 修改文件：
+  - `AIPhoneCompanion/Services/CallBehaviorEngine.swift`
+  - `AIPhoneCompanion/Services/ConnectionRecoveryStateMachine.swift`
+  - `AIPhoneCompanion/Services/CallSessionStateMachine.swift`
+  - `AIPhoneCompanion/Infrastructure/Audio/CallRingtoneService.swift`
+  - `AIPhoneCompanion/Infrastructure/Audio/AVRealtimeAudioService.swift`
+  - `AIPhoneCompanion/Features/Call/LiveCallController.swift`
+  - `AIPhoneCompanion/Features/Call/LiveCallView.swift`
+  - `AIPhoneCompanionTests/CallBehaviorEngineTests.swift`
+  - `AIPhoneCompanionTests/ConnectionRecoveryStateMachineTests.swift`
+  - `AIPhoneCompanionTests/CallSessionStateMachineTests.swift`
+  - `AIPhoneCompanionTests/LiveCallControllerTests.swift`
+- 测试结果：
+  - `swift test`：28/28 通过
+  - 覆盖随机响铃边界、10 秒单次 nudge、TA 音频重置静默时钟、3 分钟结束语→延迟挂断、用户打断结束语、10 秒恢复边界、重连次数落入 CallRecord
+  - 全量 Swift 文件语法解析：通过
+  - Xcode 工程 `plutil`：通过
+- 已知问题：
+  - Xcode 26.6 与 iOS 26.5 Simulator 已安装，Swift 6 并发检查和 84 项 Xcode 测试已通过；其中通话控制器集成测试覆盖响铃/连接并发、首句、打断清队列、恢复 handle、音频失败记录和无凭据路径
+  - 真实 Live 服务已对 16 kHz、20 ms 分块的合成中文用户语音发出 `interrupted`，两次成功观测约 758～974 ms；仍需真机证明 Player/Buffer 从耳朵听感上立即停止
+  - 尚未真实验证 1～3 声可听响铃、10 秒/3 分钟真实生成话术、Wi‑Fi 临时断开恢复及对应 CallRecord 结束原因
+  - 上述项目明确保留为真实验收待办，当前测试结果不替代真机结论
+
+## P5：1 小时稳定通话
+
+- 状态：代码实现完成；协议与虚拟时钟压力测试通过；30/60 分钟真机验收待外部条件
+- 完成内容：
+  - Setup 启用官方 Context Window Compression：25,000 token 触发、滑窗保留 8,000 token
+  - 每次 Setup 都启用 Session Resumption；控制器始终保存并使用最新有效 handle
+  - Provider 将 `GoAway.timeLeft` 转换成无 Gemini 类型的 `connectionEnding` 事件，在旧 WebSocket 终止前主动切换
+  - Setup 握手默认 15 秒硬超时，防止初次连接永久卡住
+  - P4 的 10 秒恢复窗口在计划切换与异常断线时复用，恢复成功累计 CallRecord `reconnectCount`
+  - 60 分钟硬上限先请求 TA 自然告别，3 秒后以 `maximumDuration` 自动结束；用户讲话不能越过硬上限
+  - 输入 PCM 使用最多 8 帧 newest 缓冲；输出使用 64 帧有界 FIFO + 4 Buffer 预调度，生产过快时优先丢弃过时音频
+  - 打断、停止和 Audio Engine 重建均提升播放代次并清空队列，旧 completion 不会污染新播放
+  - 监听系统音频中断、路由变化、媒体服务重置和 Engine 配置变化；可恢复时自动重建，系统明确禁止恢复或重建失败时以 `audioFailure` 结束并保存记录
+  - 启用 `UIBackgroundModes=audio`，前后台切换只记录无敏感信息的生命周期日志，不主动断开通话
+- 修改文件：
+  - `AIPhoneCompanion/Infrastructure/Voice/RealtimeVoiceProvider.swift`
+  - `AIPhoneCompanion/Infrastructure/Voice/GeminiLiveWireProtocol.swift`
+  - `AIPhoneCompanion/Infrastructure/Voice/GeminiLiveProvider.swift`
+  - `AIPhoneCompanion/Infrastructure/Audio/RealtimeAudioService.swift`
+  - `AIPhoneCompanion/Infrastructure/Audio/AVRealtimeAudioService.swift`
+  - `AIPhoneCompanion/Services/BoundedAudioFrameQueue.swift`
+  - `AIPhoneCompanion/Services/CallBehaviorEngine.swift`
+  - `AIPhoneCompanion/Features/Call/LiveCallController.swift`
+  - `AIPhoneCompanion/Features/Call/LiveCallView.swift`
+  - `AIPhoneCompanion/Domain/Models/CallRecord.swift`
+  - `AIPhoneCompanion/Validation/ValidationModels.swift`
+  - `AIPhoneCompanion.xcodeproj/project.pbxproj`
+  - `AIPhoneCompanionTests/BoundedAudioFrameQueueTests.swift`
+  - `AIPhoneCompanionTests/CallBehaviorEngineTests.swift`
+  - `AIPhoneCompanionTests/GeminiLiveWireProtocolTests.swift`
+  - `Documentation/P5LongCallVerification.md`
+- 测试结果：
+  - `swift test --disable-sandbox`：36/36 通过
+  - 虚拟时钟完整推进 3,600 秒，没有提前结束；60 分钟先告别再挂断
+  - 10,000 帧生产突发后队列始终不超过 64 个待播放帧，并保留最新音频
+  - Setup Compression/Resumption JSON、GoAway 4.5 秒事件、最新 handle、握手超时均通过确定性测试
+  - 全量 Swift 语法解析与 Xcode 工程格式：通过
+- 已知问题：
+  - 未完成要求中的多次 30 分钟通话、60 分钟压力测试、Instruments Leaks/Allocations、温升/电量和真实前后台行为；真实结果表保留在 `Documentation/P5LongCallVerification.md`
+  - 完整 iOS 类型检查已通过；真机 AVAudioSession、Instruments 与设备压力行为仍需 iPhone
+  - Session Resumption 已真实完成一次断开/handle 重连并在恢复后收到完整 PCM 与转写；尚未跨约 10 分钟服务端连接切换或触发 Context Compression
+  - 当前 Gemini quota 已耗尽；自动化与一次短恢复不替代 30/60 分钟真机验收
+
+## P6：Persona + Relationship
+
+- 状态：代码实现完成；人格/关系领域测试通过；跨真实通话的自然语言验收待可用 Gemini quota 与真机
+- 完成内容：
+  - `PersonaInstructionBuilder` 生成冻结结构：Identity、Relationship、Personality、Speech Style、Current Context、Phone Behavior
+  - 每通拨号前加载最近关系历史；名字、身份、当前关系、历史节点和当前本地时间进入 Provider 无关的 Session Configuration
+  - 明确抑制客服欢迎语、长篇总结、每句共情、频繁“我理解你”、过度迎合、动作描述和完整虚拟生活模拟
+  - 用户写入的身份资料被折叠成单行并转义标题字符，作为描述数据而不是可覆盖约束的新指令
+  - `RelationshipCandidateRecognizer` 同时读取实际用户/TA Transcript，只在 TA 的接受、拒绝或犹豫话术可确认时生成节点
+  - 明确恋爱、朋友、分开提议可自然接受/拒绝/延期；不默认接受
+  - 渐进式关系至少要求三个不同通话中的双向感情信号，朋友才可进入暧昧；单方面表达不变更
+  - 关系变更与 RelationshipEvent 通过 Repository 原子保存；按 `sourceCallId` 幂等，失败回滚内存状态
+  - 关系拒绝/延期保留历史但 `fromState == toState`；旧阶段事件永不清空
+  - UI 不存在关系设置、亲密度数值或关系确认弹窗
+- 修改文件：
+  - `AIPhoneCompanion/Services/PersonaInstructionBuilder.swift`
+  - `AIPhoneCompanion/Services/RelationshipEvolutionService.swift`
+  - `AIPhoneCompanion/Domain/Repositories/Repositories.swift`
+  - `AIPhoneCompanion/Infrastructure/Persistence/SwiftDataRepositories.swift`
+  - `AIPhoneCompanion/Features/Call/LiveCallController.swift`
+  - `AIPhoneCompanion/Features/Call/LiveCallView.swift`
+  - `AIPhoneCompanionTests/PersonaInstructionBuilderTests.swift`
+  - `AIPhoneCompanionTests/RelationshipEvolutionServiceTests.swift`
+  - `Documentation/P6PersonaRelationshipVerification.md`
+- 测试结果：
+  - `swift test --disable-sandbox`：44/44 通过
+  - Persona 稳定区块跨日期完全一致；包含身份、当前关系、历史、边界和反客服约束
+  - 明确提议接受→恋人、拒绝/暂缓→关系不变但留历史、三通渐进信号→暧昧、单方面喜欢→不变、同一通幂等均通过
+  - Persona/Relationship/Call/UI 文件 Gemini 名称扫描：无结果
+  - 全量 Swift 语法解析与 Xcode 工程格式：通过
+- 已知问题：
+  - 真实模型是否持续遵守人格、避免客服话术和过度迎合仍需按 `Documentation/P6PersonaRelationshipVerification.md` 完成至少 5 通真机验证
+  - 当前关系候选识别采用保守中文口语规则；未识别的表达保持关系不变，优先避免误升级。真实覆盖不足时应扩充等价表达，不能改成默认接受
+
+## P7：Memory Engine
+
+- 状态：代码实现完成；Day 1 / Day 2 确定性数据链路通过；真实跨日自然语言验收待可用 Gemini quota 与真机
+- 完成内容：
+  - `TranscriptAccumulator` 合并增量输入/输出并保留真实角色顺序；独立 `turnComplete` 防止最终包无文字时跨轮串接
+  - 完整 `CallTranscript` 挂断后写入 Application Support，`CallRecord` 只保存 opaque reference；iOS 文件启用首次解锁前保护，拒绝路径穿越
+  - `MemoryProcessor` 在挂断后完成候选提取、分类、去重、合并、重要度和同一 Call ID 幂等处理
+  - 实现 User Facts、Shared Experiences、Recent、Long-term、Future Event、Relationship、Preferences / Boundaries 七类路径
+  - 相同近期信息跨不同通话合并、提高重要度并晋升 Long-term；不把所有对话永久保存为 Memory
+  - Future Event 支持 `pending`、`completed`、`expired`、`cancelled`；追问后用户回答会完成事件并形成新的 Shared Experience
+  - 含“明天/后天”等日期的纯取消语句不会被再次提取成新 pending；明确“改到/推迟到/提前到”仍按改期创建唯一替代事件
+  - `MemoryRetrievalService` 在拨号前限制数量并按重要度、时间和类别检索；被使用的 Memory 更新 `lastReferencedAt`
+  - 查询式检索仅接受完整 ASCII 词或至少两个 CJK 字符的实际交集；无关 Memory 不入选、也不更新 `lastReferencedAt`
+  - Persona 增加冻结的 Shared History、Recent Memory、Future Events 区块；记忆作为转义数据注入，要求合适时机自然使用而非开场背诵
+  - 自然语言“以后别再叫我……”覆盖冲突的 Preference / Boundary，无需数据库设置页
+  - Day 1 “明天下午面试 + 紧张 + TA 陪伴”与 Day 2 自然追问/完成事件端到端自动化覆盖
+- 修改文件：
+  - `AIPhoneCompanion/Domain/Models/ConversationTranscript.swift`
+  - `AIPhoneCompanion/Domain/Repositories/Repositories.swift`
+  - `AIPhoneCompanion/Infrastructure/Persistence/TranscriptStore.swift`
+  - `AIPhoneCompanion/Infrastructure/Persistence/SwiftDataRepositories.swift`
+  - `AIPhoneCompanion/Infrastructure/Voice/RealtimeVoiceProvider.swift`
+  - `AIPhoneCompanion/Infrastructure/Voice/GeminiLiveProvider.swift`
+  - `AIPhoneCompanion/Services/MemoryProcessor.swift`
+  - `AIPhoneCompanion/Services/PersonaInstructionBuilder.swift`
+  - `AIPhoneCompanion/Features/Call/LiveCallController.swift`
+  - `AIPhoneCompanion/Features/Call/LiveCallView.swift`
+  - `AIPhoneCompanionTests/TranscriptStoreTests.swift`
+  - `AIPhoneCompanionTests/MemoryProcessorTests.swift`
+  - `AIPhoneCompanionTests/PersonaInstructionBuilderTests.swift`
+  - `AIPhoneCompanionTests/GeminiLiveWireProtocolTests.swift`
+  - `Documentation/P7MemoryVerification.md`
+- 测试结果：
+  - `swift test --disable-sandbox`：54/54 通过
+  - Transcript 增量合并、多轮边界、JSON round-trip、opaque reference 和路径穿越拒绝：通过
+  - Day 1 三类记忆 + pending 面试事件、重复处理幂等：通过
+  - Day 2 拨号前检索/Instruction 注入、自然追问后 completed、新 Shared Experience：通过
+  - 高重要度无关记忆不会因共享单字符挤入查询结果，也不会被错误标记为已引用：通过
+  - User Fact、Long-term、Relationship、Preference/Boundary，跨通合并晋升，带日期纯取消、改期与过期：通过
+  - Memory/Persona/Relationship/Call/UI 供应商名称扫描：无结果
+  - 全量 Swift 语法解析与 Xcode 工程格式：通过
+- 已知问题：
+  - 当前候选提取采用保守中文高置信规则，只覆盖 V1 核心案例和常见表达；不确定内容不写入，以避免虚构记忆。真实使用发现同义表达缺口时应扩充规则或替换为同协议的结构化提取器
+  - 尚未用真实 Gemini Live 跨两天观察“合适时机”是否自然、是否避免开场背诵；按 `Documentation/P7MemoryVerification.md` 保留真机结果表
+  - 完整 iOS 类型检查和 Simulator SwiftData 持久化已通过；文件保护属性仍需真机隐私检查
+
+## P8：工具调用与克制生活感
+
+- 状态：代码实现完成；Wire/执行器/Persona 自动化通过；真实工具会话被 Gemini quota 阻塞
+- 官方协议核对：
+  - 当前官方 Live API 工具页明确 `gemini-3.1-flash-live-preview` 支持 Search，Function Calling 仅支持同步模式
+  - WebSocket setup 通过 `tools[]` 声明，服务端 `toolCall.functionCalls[]`，客户端专用 `toolResponse.functionResponses[]` 按 ID 对应
+  - 官方资料：`https://ai.google.dev/gemini-api/docs/live-api/tools`、`https://ai.google.dev/api/live`
+- 完成内容：
+  - `RealtimeVoiceProvider` 增加供应商无关的 Built-in Tool、Function Definition、Tool Call/Response/Cancel 和类型安全 JSON value
+  - 增加供应商无关的 grounding 证据事件；Provider 只上报 query/source 计数，UI 不展示工具诊断或供应商信息
+  - Gemini Wire 仅在 Provider 实现层映射 `googleSearch`、`functionDeclarations`、`toolCall`、`toolCallCancellation`、`toolResponse`
+  - V1 仅启用内建 Web Search 和只读 `get_current_local_time`；不启用 Maps、Code Execution、URL Context 或复杂 Agent 平台
+  - 当前时间执行器要求非空字符串 `timeZone` 并校验 IANA 时区；缺失、错误类型、空值、未知函数与无效时区全部 fail-closed，绝不执行副作用
+  - Call Controller 收到函数请求后同步回传匹配 ID/name 的结果；取消事件对即时只读函数无需回滚
+  - Persona 要求实时天气/新闻按需查询后直接自然回答，不播报模式/联网/工具名，失败时不得编造
+  - 保留 Current Context 和 Future Event 自然提及；增加轻量时间连续感，同时禁止完整日程和虚拟人生模拟
+- 修改文件：
+  - `AIPhoneCompanion/Infrastructure/Voice/RealtimeVoiceProvider.swift`
+  - `AIPhoneCompanion/Infrastructure/Voice/GeminiLiveWireProtocol.swift`
+  - `AIPhoneCompanion/Infrastructure/Voice/GeminiLiveProvider.swift`
+  - `AIPhoneCompanion/Services/RealtimeToolExecutor.swift`
+  - `AIPhoneCompanion/Services/PersonaInstructionBuilder.swift`
+  - `AIPhoneCompanion/Features/Call/LiveCallController.swift`
+  - `AIPhoneCompanionTests/RealtimeToolExecutorTests.swift`
+  - `AIPhoneCompanionTests/GeminiLiveWireProtocolTests.swift`
+  - `AIPhoneCompanionTests/PersonaInstructionBuilderTests.swift`
+  - `Documentation/P8ToolsVerification.md`
+- 测试结果：
+  - `swift test --disable-sandbox`：59/59 通过
+  - Setup 仅包含 Search + 当前时间函数；Tool Call 解码、Response 专用消息编码、Cancel 事件映射：通过
+  - 有效 IANA 时区确定性时间、未知函数、缺失/错误类型/空参数和无效时区 fail-closed：通过
+  - Persona 无模式切换播报、查询失败不编造、轻量存在感和反完整日程约束：通过
+  - Persona/Tool Executor/Call/UI 供应商名称扫描：无结果
+  - 全量 Swift 语法解析与 Xcode 工程格式：通过
+- 已知问题：
+  - 真实工具会话 Setup 已发起，但服务端以 WebSocket 1011 返回当前 quota 已耗尽；因此未观察到深圳天气/当前新闻 grounding 或伦敦时间函数调用，按 `Documentation/P8ToolsVerification.md` 保留结果表
+  - Built-in Search 的服务端 grounding 行为无法由离线 Wire 测试替代；上线前必须用实时问题核对结果新鲜度
+  - 完整 iOS 类型检查已通过；真机通话中的同步工具等待/用户打断仍需 Gemini 凭据与 iPhone
+
+## P9：TestFlight 验收
+
+- 状态：发布所需 App 侧代码、配置和无签名 Archive 完成；签名 Archive/TestFlight/真机验收被外部权限和凭据阻塞，不能标记 V1 已发布
+- 完成内容：
+  - 数据与隐私入口：查看/逐条删除基础 Memory，一次清除 TA、CallRecord、Transcript、Memory、FutureEvent、RelationshipEvent
+  - 数据清除先删除受保护 Transcript 文件，再清空数据库；失败显示可重试状态，不自动静默删库
+  - 隐私页面和 `PrivacyInfo.xcprivacy` 声明音频/用户内容仅用于 App Functionality、无追踪
+  - 反馈通过系统 Share Sheet 由用户主动发送；诊断只包含版本、通话/重连/失败计数，不含对话、记忆、TA 资料或凭据
+  - SwiftData 启动失败不再 `fatalError`，改为不自动删数据的降级页面与隐私安全诊断分享
+  - 首次拨号在响铃/连接前完成麦克风权限预检；权限拒绝和 Provider/音频失败使用可理解提示
+  - 新增 1024×1024、无 alpha 的 AppIcon；Release Scheme 可 Archive，版本 1.0 (1)，标准 TLS 标记为非豁免加密
+  - Shared xcconfig + 被忽略的 Secrets 模板；源码密钥扫描无真实凭据
+  - Provider 支持官方 client-to-server ephemeral token constrained endpoint，长期 API Key 仅保留本地开发路径
+  - 新增每通电话动态凭据来源：配置 HTTPS token broker 时，Provider 在新会话前 POST 获取受约束 token；Session Resumption 复用本通 token，下一通强制重新获取
+  - Broker 客户端以 App Attest 两步握手获取每通凭据：首次注册硬件支持的 key，之后每次使用一次性 challenge + assertion；key 失配只自动轮换一次，不支持或验证失败时 fail-closed
+  - App Attest challenge 与 token 响应必须 `no-store`；客户端拒绝非 HTTPS、可缓存响应、无效/过期 challenge、非 2xx、缺失有效期、少于 75 分钟总寿命或少于 15 秒新会话窗口，token 只保存在内存
+  - Broker URLSession 禁止 HTTP 重定向，并复核响应 URL 与配置 endpoint 完全一致；Release 在代码级拒绝静态 API Key/ephemeral token，必须配置 broker
+  - 增加 App Attest entitlement：Debug 使用 development，Release/TestFlight 使用 production；Gemini 仍只存在于 Provider/凭据实现层
+  - 修正 Xcode 构建设置优先级：本地 `Secrets.xcconfig` 可实际覆盖 Key/Token、Bundle ID 和 Team，不再被 target 空值遮蔽
+  - 静音在 Audio Engine 之外增加 Provider 发送边界门禁；底层 Provider/音频诊断不再进入通话 UI
+  - 修复 Memory 跨通合并重试幂等、Future Event 改期替换、非 UUID Transcript 引用和畸形 PCM 帧校验
+  - 新增隐私草案、TestFlight 门禁/设备矩阵和最终回归记录
+  - 独立 Day 1 / Day 2 V1 集成故事覆盖固定 TA、电话行为、Transcript 文件、Memory/FutureEvent 跨通话连续性；长期故事覆盖关系演化且旧共同记忆保留
+- 修改文件：
+  - `AIPhoneCompanion/Features/Settings/DataPrivacyView.swift`
+  - `AIPhoneCompanion/Features/Phone/RecentCallsView.swift`
+  - `AIPhoneCompanion/Features/Phone/DialPadView.swift`
+  - `AIPhoneCompanion/Infrastructure/Persistence/LocalDataManager.swift`
+  - `AIPhoneCompanion/Infrastructure/Persistence/TranscriptStore.swift`
+  - `AIPhoneCompanion/Services/DiagnosticsReportBuilder.swift`
+  - `AIPhoneCompanion/App/AIPhoneCompanionApp.swift`
+  - `AIPhoneCompanion/Infrastructure/Logging/AppLogger.swift`
+  - `AIPhoneCompanion/Infrastructure/Logging/AppError.swift`
+  - `AIPhoneCompanion/Infrastructure/Audio/RealtimeAudioService.swift`
+  - `AIPhoneCompanion/Infrastructure/Audio/AVRealtimeAudioService.swift`
+  - `AIPhoneCompanion/Configuration/AppConfiguration.swift`
+  - `AIPhoneCompanion/Infrastructure/Voice/GeminiLiveWireProtocol.swift`
+  - `AIPhoneCompanion/Infrastructure/Voice/GeminiLiveProvider.swift`
+  - `AIPhoneCompanion/Infrastructure/Voice/GeminiLiveCredentialSource.swift`
+  - `AIPhoneCompanion/Infrastructure/Voice/AppAttestTokenBrokerAuthorization.swift`
+  - `AIPhoneCompanion/PrivacyInfo.xcprivacy`
+  - `AIPhoneCompanion/Assets.xcassets`
+  - `Config/Shared.xcconfig`
+  - `Config/Info.plist`
+  - `Config/AIPhoneCompanion.entitlements`
+  - `Config/Secrets.xcconfig.example`
+  - `AIPhoneCompanion.xcodeproj/project.pbxproj`
+  - `Verification/run_xcode_regression.sh`
+  - `Documentation/TokenBrokerContract.md`
+  - P9/诊断/持久化/验收故事测试和发布文档
+- 测试结果：
+  - `Verification/run_local_regression.sh`：通过；`swift test --disable-sandbox` 82/82 通过
+  - Swift Package Release 模式 `GeminiLiveCredentialSourceTests`：7/7 通过，证明 Release 默认强制 broker
+  - Xcode 26.6 / iOS 26.5 Simulator `clean test`：87/87 通过；生产 SwiftData 路径和 Swift 6 complete strict concurrency 均通过
+  - Release Simulator 构建启用 `SWIFT_TREAT_WARNINGS_AS_ERRORS=YES`：通过；Xcode `analyze`：通过
+  - Simulator 首次创建、固定 TA 重启持久化、Phone-native 页面、隐私页、无凭据安全错误和最近通话写入：通过
+  - iPhone SE（第三代）Simulator：四步创建、联系人/详情、完整号码联想、无凭据通话、挂断、最近通话和杀进程持久化通过；修复拨号按钮被 Tab Bar 遮挡
+  - `Verification/run_xcode_regression.sh` 完整执行：通过；新生成无签名 Release Archive 的 Info/Privacy/AppIcon/arm64/空凭据/密钥扫描：通过
+  - Day 1 / Day 2 集成验收故事：通过
+  - 单 Memory 删除、全部实体 + Transcript 文件清理、隐私安全诊断：通过
+  - ephemeral token constrained endpoint、App Attest 新 key attestation/已注册 key assertion/失配 key 单次轮换/不支持设备关闭、无效/过期 challenge、证明失败关闭、动态 broker 请求/有效期/缓存/重定向门禁、Release 静态凭据禁用、每通新 token/恢复复用生命周期、API Key/token 空值、供应商分层：通过
+  - 通话控制器编排、系统不可恢复音频中断、Memory 查询相关性、Function 必填参数和关系否定语境：通过
+  - 全量 Swift 语法、工程/Privacy plist、Asset JSON、AppIcon 1024×1024 无 alpha：通过
+  - 源码密钥扫描：通过
+  - 本地安全配置覆盖路径：通过
+- 已知问题 / 外部阻塞：
+  - Xcode 编译、Simulator 和无签名 Release Archive 已完成；`DEVELOPMENT_TEAM` 为空且没有签名身份，无法执行已签名 Archive、Organizer Validate 或上传
+  - Bundle ID 仍为占位；需要用户的 Apple Developer/App Store Connect 权限、正式唯一 Bundle ID，并在 App ID 启用 App Attest capability
+  - 开发凭据已验证可用但当前 quota 已耗尽；TestFlight 仍必须使用安全的 ephemeral-token broker，不能把这枚长期 Key 打进包
+  - 客户端 App Attest + 动态取 token 路径已实现；TestFlight 分发仍需部署 `Documentation/TokenBrokerContract.md` 定义的 challenge、attestation/assertion 验证与签发服务，不能把长期 Key 打进包
+  - 因上述条件，10～30 人 TestFlight、真机兼容性和真实 Day 1 / Day 2 仍全部待测，见 `Documentation/P9TestFlightChecklist.md` 与 `Documentation/FinalRegression.md`
